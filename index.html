@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Amar Live Studio</title>
+<style>
+:root{color-scheme:dark;--bg:#14213d;--field:#fff;--ink:#f5f7fb;--red:#d00000}
+body{margin:0;padding:12px;background:var(--bg);color:var(--ink);font-family:system-ui,sans-serif;max-width:720px;margin:auto}
+canvas{width:100%;background:#000;display:block}
+input,button{box-sizing:border-box;width:100%;font-size:16px;padding:12px;margin-top:8px;border:0;border-radius:4px}
+input{background:var(--field);color:#111}
+button{font-weight:700}
+#go{background:var(--red);color:#fff;font-size:20px}
+.row{display:flex;gap:8px}
+</style></head><body>
+<canvas id="c" width="1280" height="720"></canvas>
+<p id="status" role="status">Prothome camera chalu korun.</p>
+<div class="row"><button id="cam">Camera chalu</button><button id="flip">Camera ghuran</button></div>
+<input id="title" placeholder="Headline" value="Breaking News">
+<input id="ticker" placeholder="Niche cholte thaka khobor" value="Apnar khobor ekhane likhun">
+<input id="password" type="password" placeholder="App password">
+<input id="youtube" type="password" placeholder="YouTube stream key">
+<input id="facebook" type="password" placeholder="Facebook stream key">
+<button id="go" disabled>Live shuru</button>
+<script>
+const $ = id => document.getElementById(id), c = $('c'), g = c.getContext('2d');
+const video = document.createElement('video'); video.muted = true; video.playsInline = true;
+let media, facing = 'environment', x = 1280, ws, rec, lock;
+const status = t => $('status').textContent = t;
+['title','ticker','youtube','facebook'].forEach(id => {
+  try { $(id).value = localStorage.getItem(id) ?? $(id).value; } catch {}
+  $(id).oninput = () => { try { localStorage.setItem(id, $(id).value); } catch {} };
+});
+
+async function startCamera() {
+  try {
+    if (media) media.getTracks().forEach(t => t.stop());
+    media = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: { echoCancellation: true, noiseSuppression: true } });
+    video.srcObject = media; await video.play();
+    $('go').disabled = false; status('Camera ready. Phone ar-ari (landscape) rakhun.');
+  } catch (e) { status('Camera/mic permission din: ' + e.message); }
+}
+$('cam').onclick = startCamera;
+$('flip').onclick = () => {
+  if (rec) return status('Live cholar somoy camera ghurano jabe na.');
+  facing = facing === 'user' ? 'environment' : 'user'; startCamera();
+};
+
+function draw() {
+  const w = video.videoWidth, h = video.videoHeight;
+  if (w) {
+    const s = Math.max(1280 / w, 720 / h);
+    g.drawImage(video, (1280 - w * s) / 2, (720 - h * s) / 2, w * s, h * s);
+  }
+  g.textBaseline = 'middle';
+  g.fillStyle = '#d00000'; g.fillRect(30, 30, 120, 52);
+  g.fillStyle = '#fff'; g.font = 'bold 30px sans-serif'; g.fillText('● LIVE', 40, 57);
+  g.fillStyle = '#d00000'; g.fillRect(0, 570, 1280, 80);
+  g.fillStyle = '#fff'; g.font = 'bold 44px sans-serif'; g.fillText($('title').value, 30, 611, 1220);
+  g.fillRect(0, 650, 1280, 70);
+  g.fillStyle = '#111'; g.font = '34px sans-serif';
+  const t = $('ticker').value; g.fillText(t, x, 686);
+  x -= 3; if (x < -g.measureText(t).width) x = 1280;
+}
+setInterval(draw, 1000 / 30);
+
+function stop(msg) {
+  if (rec && rec.state !== 'inactive') rec.stop();
+  rec = null; if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  lock?.release().catch(() => {});
+  $('go').textContent = 'Live shuru'; status(msg);
+}
+$('go').onclick = () => {
+  if (ws) return stop('Live bondho kora holo.');
+  status('Server-e connect hocche...');
+  $('go').textContent = 'Live bondho';
+  ws = new WebSocket(location.origin.replace(/^http/, 'ws'));
+  ws.onopen = () => ws.send(JSON.stringify({ password: $('password').value, youtube: $('youtube').value, facebook: $('facebook').value }));
+  ws.onclose = () => stop($('status').textContent + ' (connection kete geche)');
+  ws.onmessage = async e => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'error') return stop(m.text);
+    if (m.type === 'log') return status('Server: ' + m.text);
+    const out = c.captureStream(30);
+    out.addTrack(media.getAudioTracks()[0].clone());
+    const type = ['video/webm;codecs=vp8,opus', 'video/mp4'].find(t => MediaRecorder.isTypeSupported(t));
+    rec = new MediaRecorder(out, { mimeType: type, videoBitsPerSecond: 3500000 });
+    rec.ondataavailable = ev => {
+      if (ws?.readyState !== 1) return;
+      if (ws.bufferedAmount > 8e6) return stop('Internet khub slow, live bondho holo.');
+      ws.send(ev.data);
+    };
+    rec.start(500);
+    status('Pathano hocche. YouTube/Facebook dashboard-e preview dekhun.');
+    try { lock = await navigator.wakeLock.request('screen'); } catch {}
+  };
+};
+</script></body></html>
